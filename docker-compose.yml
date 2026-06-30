@@ -1,0 +1,95 @@
+name: payment-service
+
+# Общие переменные окружения приложения (DRY через YAML-anchor).
+x-app-env: &app-env
+  APP_ENV: production
+  JSON_LOGS: "true"
+  LOG_LEVEL: INFO
+  API_KEY: ${API_KEY:-dev-secret-api-key}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-webhook-hmac-secret}
+  DATABASE_URL: postgresql+asyncpg://payments:payments@postgres:5432/payments
+  RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+
+x-build: &app-build
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments
+      POSTGRES_DB: payments
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"   # Management UI: http://localhost:15672 (guest/guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
+
+  api:
+    <<: *app-build
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    # api прогоняет миграции на старте, затем поднимает uvicorn.
+    command: ["sh", "-c", "alembic upgrade head && uvicorn payments.api.main:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+    restart: unless-stopped
+
+  consumer:
+    <<: *app-build
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy   # дождаться, пока api применит миграции
+    command: ["faststream", "run", "payments.workers.app:app"]
+    ports:
+      - "8001:8001"   # Prometheus-метрики consumer-процесса: http://localhost:8001/metrics
+    restart: unless-stopped
+
+  # Dev-инструмент: приёмник webhook для наглядного e2e (не часть прод-системы).
+  webhook-sink:
+    <<: *app-build
+    environment:
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-webhook-hmac-secret}
+    command: ["uvicorn", "tools.webhook_sink:app", "--host", "0.0.0.0", "--port", "9000"]
+    ports:
+      - "9000:9000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
