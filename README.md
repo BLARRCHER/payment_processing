@@ -1,5 +1,9 @@
 # Asynchronous payment processing service
 
+> **Origin.** Take-home assignment for a senior Python backend role (fintech),
+> completed solo in [3 days]. Published as a final snapshot — the design notes
+> below explain the key decisions (outbox, idempotency levels, DLQ placement).
+
 The microservice accepts a payment, reliably enqueues it (via an **Outbox**), and a separate
 **consumer** emulates processing through an "external gateway" (2–5 s, 90% success / 10% failed),
 updates the status, and notifies the client of the result through a signed **webhook**.
