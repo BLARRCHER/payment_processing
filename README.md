@@ -1,7 +1,7 @@
 # Asynchronous payment processing service
 
 > **Origin.** Take-home assignment for a senior Python backend role (fintech),
-> completed solo in [3 days]. Published as a final snapshot — the design notes
+> completed solo in 3 days. Published as a final snapshot - the design notes
 > below explain the key decisions (outbox, idempotency levels, DLQ placement).
 
 The microservice accepts a payment, reliably enqueues it (via an **Outbox**), and a separate
